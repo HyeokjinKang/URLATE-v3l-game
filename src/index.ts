@@ -126,7 +126,7 @@ io.use((socket, next) => {
   next();
 });
 
-// Expiry for the presence keys (uid:*, sid:*). The disconnect handler normally
+// Expiry for the presence keys (uid:*). The disconnect handler normally
 // clears them, but an abnormal exit would leave them behind forever. Live
 // sockets renew on the interval below.
 const PRESENCE_TTL_SEC = 60 * 60;
@@ -166,9 +166,6 @@ io.on("connection", async (socket) => {
       if ((await client.get(`uid:${userid}`)) === socket.id) {
         await client.del(`uid:${userid}`);
       }
-      if (await client.get(`sid:${socket.id}`)) {
-        await client.del(`sid:${socket.id}`);
-      }
     } catch (err) {
       signale.error(err);
     }
@@ -190,13 +187,11 @@ io.on("connection", async (socket) => {
       signale.conflict(`User ${userid} is already connected, disconnecting...`);
       io.to(prevSid).emit("connection:conflict");
       await client.del(`uid:${userid}`);
-      await client.del(`sid:${prevSid}`);
       setTimeout(() => {
         io.in(prevSid).disconnectSockets(true);
       }, CONFLICT_GRACE_MS).unref();
     }
     await client.set(`uid:${userid}`, `${socket.id}`, { EX: PRESENCE_TTL_SEC });
-    await client.set(`sid:${socket.id}`, `${userid}`, { EX: PRESENCE_TTL_SEC });
   } catch (err) {
     signale.error(err);
     socket.disconnect();
@@ -220,10 +215,9 @@ io.on("connection", async (socket) => {
       void releasePresence();
       return;
     }
-    Promise.all([
-      client.expire(`uid:${userid}`, PRESENCE_TTL_SEC),
-      client.expire(`sid:${socket.id}`, PRESENCE_TTL_SEC),
-    ]).catch((err) => signale.error(err));
+    client
+      .expire(`uid:${userid}`, PRESENCE_TTL_SEC)
+      .catch((err) => signale.error(err));
   }, PRESENCE_REFRESH_MS);
 
   sessionCheck = setInterval(() => {
