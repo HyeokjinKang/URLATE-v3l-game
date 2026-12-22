@@ -1,11 +1,11 @@
 ## URLATE-v3l-game
 
-Socket.IO server for [URLATE](https://github.com/HyeokjinKang/URLATE). It keeps one live connection per signed-in user, ends the older connection when the same account connects twice, and pushes achievement notices sent by the [backend](https://github.com/HyeokjinKang/URLATE-v3l-backend).
+Socket.IO server for [URLATE](https://github.com/HyeokjinKang/URLATE). It keeps one live connection per signed-in user, ends the older connection when the same account connects twice, pushes achievement notices sent by the [backend](https://github.com/HyeokjinKang/URLATE-v3l-backend), and records when each play starts, pauses and ends so the backend can check submitted records.
 
 ### Requirements
 
 - Node.js 24 and pnpm 12
-- Redis, shared with the backend for sessions
+- Redis, shared with the backend for sessions and play timing
 
 ### Setup
 
