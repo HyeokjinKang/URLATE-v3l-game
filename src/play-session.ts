@@ -10,7 +10,9 @@ const PLAY_KEY = (playId: string) => `play:${playId}`;
 
 const PLAY_TTL_SEC = 3 * 60 * 60;
 
-const FILE_NAME = /^[A-Za-z0-9_-]{1,255}$/;
+/** Must match validate.ts in the backend, which rejects records outside these. */
+const FILE_NAME = /^[a-z0-9]{1,255}$/;
+const MAX_DIFFICULTY_SELECTION = 20;
 
 const MIN_RATE = 0.5;
 const MAX_RATE = 2;
@@ -31,7 +33,7 @@ const parseStart = (data: unknown) => {
     typeof difficultySelection !== "number" ||
     !Number.isInteger(difficultySelection) ||
     difficultySelection < 1 ||
-    difficultySelection > 16
+    difficultySelection > MAX_DIFFICULTY_SELECTION
   ) {
     return null;
   }
