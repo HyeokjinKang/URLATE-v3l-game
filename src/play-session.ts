@@ -69,6 +69,9 @@ export const registerPlaySession = (
     return queue;
   };
 
+  /** Writing to an expired play would recreate its key without a TTL. */
+  const hasPlay = async (key: string) => (await client.exists(key)) === 1;
+
   const closePause = async (key: string, now: number) => {
     const pausedAt = Number(await client.hGet(key, "pausedAt"));
     if (!pausedAt) return;
@@ -81,7 +84,9 @@ export const registerPlaySession = (
     reply: Ack,
   ) => {
     const now = Date.now();
-    if (active) await client.hSet(PLAY_KEY(active), "abandonedAt", now);
+    if (active && (await hasPlay(PLAY_KEY(active)))) {
+      await client.hSet(PLAY_KEY(active), "abandonedAt", now);
+    }
     const playId = randomUUID();
     const key = PLAY_KEY(playId);
     await client.hSet(key, {
@@ -120,6 +125,7 @@ export const registerPlaySession = (
     if (!playId || playId !== active) return;
     void serial(async () => {
       const key = PLAY_KEY(playId);
+      if (!(await hasPlay(key))) return;
       if (await client.hExists(key, "pausedAt")) return;
       await client.hSet(key, "pausedAt", Date.now());
       await client.hIncrBy(key, "pauses", 1);
@@ -143,6 +149,11 @@ export const registerPlaySession = (
       try {
         const now = Date.now();
         const key = PLAY_KEY(playId);
+        if (!(await hasPlay(key))) {
+          active = null;
+          reply({ ok: false });
+          return;
+        }
         await closePause(key, now);
         await client.hSet(key, "endedAt", now);
         active = null;
@@ -159,7 +170,10 @@ export const registerPlaySession = (
     if (!playId) return;
     active = null;
     void serial(async () => {
-      await client.hSet(PLAY_KEY(playId), "interruptedAt", Date.now());
+      const key = PLAY_KEY(playId);
+      if (await hasPlay(key)) {
+        await client.hSet(key, "interruptedAt", Date.now());
+      }
     });
   });
 };
