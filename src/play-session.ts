@@ -17,6 +17,10 @@ const MAX_DIFFICULTY_SELECTION = 20;
 const MIN_RATE = 0.5;
 const MAX_RATE = 2;
 
+const START_WINDOW_MS = 60 * 1000;
+const MAX_STARTS_PER_WINDOW = 30;
+const MAX_PENDING_TASKS = 32;
+
 type Ack = (response: { ok: boolean; playId?: string }) => void;
 
 const toAck = (value: unknown): Ack =>
@@ -53,6 +57,29 @@ const playIdOf = (data: unknown): string | null => {
   return typeof playId === "string" ? playId : null;
 };
 
+// Start limit
+const starts = new Map<string, { count: number; resetAt: number }>();
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [userid, { resetAt }] of starts) {
+    if (resetAt <= now) starts.delete(userid);
+  }
+}, START_WINDOW_MS).unref();
+
+/** Counted per account, so reconnecting does not reset it. */
+const takeStart = (userid: string): boolean => {
+  const now = Date.now();
+  const entry = starts.get(userid);
+  if (!entry || entry.resetAt <= now) {
+    starts.set(userid, { count: 1, resetAt: now + START_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= MAX_STARTS_PER_WINDOW) return false;
+  entry.count++;
+  return true;
+};
+
 /**
  * Tracks one play per socket in Redis with server timestamps: start, pauses,
  * end and disconnects. The backend compares these with the submitted record.
@@ -65,11 +92,20 @@ export const registerPlaySession = (
 ) => {
   let active: string | null = null;
   let queue: Promise<unknown> = Promise.resolve();
+  let pending = 0;
 
   const serial = (task: () => Promise<void>) => {
-    queue = queue.then(task).catch((err) => signale.error(err));
+    pending++;
+    queue = queue
+      .then(task)
+      .catch((err) => signale.error(err))
+      .finally(() => {
+        pending--;
+      });
     return queue;
   };
+
+  const isBusy = () => pending >= MAX_PENDING_TASKS;
 
   /** Writing to an expired play would recreate its key without a TTL. */
   const hasPlay = async (key: string) => (await client.exists(key)) === 1;
@@ -108,7 +144,7 @@ export const registerPlaySession = (
   socket.on("play:start", (data: unknown, ack: unknown) => {
     const reply = toAck(ack);
     const play = parseStart(data);
-    if (!play) {
+    if (!play || isBusy() || !takeStart(userid)) {
       reply({ ok: false });
       return;
     }
@@ -124,7 +160,7 @@ export const registerPlaySession = (
 
   socket.on("play:pause", (data: unknown) => {
     const playId = playIdOf(data);
-    if (!playId || playId !== active) return;
+    if (!playId || playId !== active || isBusy()) return;
     void serial(async () => {
       const key = PLAY_KEY(playId);
       if (!(await hasPlay(key))) return;
@@ -136,14 +172,14 @@ export const registerPlaySession = (
 
   socket.on("play:resume", (data: unknown) => {
     const playId = playIdOf(data);
-    if (!playId || playId !== active) return;
+    if (!playId || playId !== active || isBusy()) return;
     void serial(() => closePause(PLAY_KEY(playId), Date.now()));
   });
 
   socket.on("play:end", (data: unknown, ack: unknown) => {
     const reply = toAck(ack);
     const playId = playIdOf(data);
-    if (!playId || playId !== active) {
+    if (!playId || playId !== active || isBusy()) {
       reply({ ok: false });
       return;
     }
